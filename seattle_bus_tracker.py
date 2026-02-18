@@ -1280,13 +1280,40 @@ def compute_isochrone(origin_lat, origin_lon, departure_time_sec):
     fig, ax = plt.subplots()
     cs = ax.contour(LON, LAT, travel_grid_min, levels=ISO_TIME_THRESHOLDS)
 
+    # Extract segments — use get_paths() (modern matplotlib) with allsegs fallback
+    def _extract_segments(cs, level_idx):
+        """Get coordinate arrays for a contour level, compatible with all matplotlib versions."""
+        # Modern API (matplotlib >= 3.8): collections with get_paths()
+        try:
+            if hasattr(cs, 'collections') and level_idx < len(cs.collections):
+                paths = cs.collections[level_idx].get_paths()
+                return [p.vertices.tolist() for p in paths if len(p.vertices) >= 5]
+        except (AttributeError, IndexError):
+            pass
+        # Legacy API: allsegs
+        try:
+            if hasattr(cs, 'allsegs') and level_idx < len(cs.allsegs):
+                return [seg.tolist() for seg in cs.allsegs[level_idx]]
+        except (AttributeError, IndexError):
+            pass
+        # Newest API (matplotlib >= 3.14): direct get_paths() on contour set
+        try:
+            paths = cs.get_paths()
+            codes = [lvl for lvl in cs.levels]
+            result = []
+            for p in paths:
+                verts = p.vertices.tolist()
+                if len(verts) >= 5:
+                    result.append(verts)
+            return result
+        except (AttributeError, IndexError):
+            pass
+        return []
+
     features = []
     for i, level in enumerate(ISO_TIME_THRESHOLDS):
-        if i >= len(cs.allsegs):
-            break
-        segs = cs.allsegs[i]
-        for seg in segs:
-            coords = seg.tolist()
+        segs = _extract_segments(cs, i)
+        for coords in segs:
             if len(coords) < 5:
                 continue
             if len(coords) > 100:
@@ -1621,6 +1648,108 @@ def index():
         window._focusedRouteId = null;
         window._focusedPopup = null;
 
+        // --- Shared panel system: collapsible, draggable, pinned headers ---
+        function makePanel(className, title, position, opts) {{
+            opts = opts || {{}};
+            var maxH = opts.maxHeight || 400;
+            var minW = opts.minWidth || 240;
+            var startCollapsed = opts.collapsed || false;
+
+            var ctrl = L.control({{ position: position }});
+            ctrl.onAdd = function() {{
+                var wrap = L.DomUtil.create('div', className);
+                wrap.style.cssText = 'background:#fff; border-radius:8px; ' +
+                    'box-shadow:0 2px 8px rgba(0,0,0,0.25); font-family:sans-serif; font-size:12px; ' +
+                    'min-width:' + minW + 'px; cursor:default; position:relative; display:flex; flex-direction:column; ' +
+                    'max-height:' + maxH + 'px;';
+
+                // Header: pinned, draggable, has collapse toggle
+                var hdr = document.createElement('div');
+                hdr.className = 'panel-header';
+                hdr.style.cssText = 'padding:8px 12px; cursor:grab; display:flex; align-items:center; ' +
+                    'justify-content:space-between; border-bottom:1px solid #eee; flex-shrink:0; ' +
+                    'user-select:none; -webkit-user-select:none; background:#fff; border-radius:8px 8px 0 0;';
+                hdr.innerHTML = '<b style="font-size:13px;">' + title + '</b>' +
+                    '<span class="panel-toggle" style="cursor:pointer; font-size:16px; color:#888; ' +
+                    'padding:0 4px; line-height:1;">&#x25BC;</span>';
+                wrap.appendChild(hdr);
+
+                // Body: scrollable content area
+                var body = document.createElement('div');
+                body.className = 'panel-body';
+                body.style.cssText = 'padding:6px 12px 10px 12px; overflow-y:auto; flex:1; ' +
+                    'max-height:' + (maxH - 40) + 'px;';
+                body.innerHTML = '<span style="color:#888;">Loading...</span>';
+                wrap.appendChild(body);
+
+                if (startCollapsed) {{
+                    body.style.display = 'none';
+                    hdr.querySelector('.panel-toggle').innerHTML = '&#x25B6;';
+                    wrap.style.maxHeight = 'none';
+                }}
+
+                // Toggle collapse
+                hdr.querySelector('.panel-toggle').addEventListener('click', function(e) {{
+                    e.stopPropagation();
+                    var hidden = body.style.display === 'none';
+                    body.style.display = hidden ? '' : 'none';
+                    this.innerHTML = hidden ? '&#x25BC;' : '&#x25B6;';
+                    if (!hidden) {{
+                        wrap.style.maxHeight = 'none';
+                    }} else {{
+                        wrap.style.maxHeight = maxH + 'px';
+                    }}
+                }});
+
+                // Drag support (mouse + touch)
+                var dragging = false, dragOffX = 0, dragOffY = 0;
+                function startDrag(cx, cy) {{
+                    dragging = true;
+                    var rect = wrap.getBoundingClientRect();
+                    dragOffX = cx - rect.left;
+                    dragOffY = cy - rect.top;
+                    wrap.style.position = 'fixed';
+                    wrap.style.zIndex = '10000';
+                    hdr.style.cursor = 'grabbing';
+                }}
+                function moveDrag(cx, cy) {{
+                    if (!dragging) return;
+                    wrap.style.left = (cx - dragOffX) + 'px';
+                    wrap.style.top = (cy - dragOffY) + 'px';
+                    wrap.style.right = 'auto';
+                    wrap.style.bottom = 'auto';
+                }}
+                function endDrag() {{
+                    dragging = false;
+                    hdr.style.cursor = 'grab';
+                }}
+                hdr.addEventListener('mousedown', function(e) {{
+                    if (e.target.classList.contains('panel-toggle')) return;
+                    e.preventDefault();
+                    startDrag(e.clientX, e.clientY);
+                }});
+                document.addEventListener('mousemove', function(e) {{ moveDrag(e.clientX, e.clientY); }});
+                document.addEventListener('mouseup', endDrag);
+                hdr.addEventListener('touchstart', function(e) {{
+                    if (e.target.classList.contains('panel-toggle')) return;
+                    var t = e.touches[0];
+                    startDrag(t.clientX, t.clientY);
+                }}, {{ passive: true }});
+                document.addEventListener('touchmove', function(e) {{
+                    if (!dragging) return;
+                    var t = e.touches[0];
+                    moveDrag(t.clientX, t.clientY);
+                }}, {{ passive: true }});
+                document.addEventListener('touchend', endDrag);
+
+                L.DomEvent.disableClickPropagation(wrap);
+                L.DomEvent.disableScrollPropagation(wrap);
+                return wrap;
+            }};
+            ctrl.addTo(map);
+            return ctrl;
+        }}
+
         // Helper: set layer visibility based on route_id match
         function applyFocus(routeId) {{
             // Bus route lines
@@ -1805,8 +1934,8 @@ def index():
                 isoMarker = null;
             }}
             isoActive = false;
-            var isoPanel = document.querySelector('.iso-panel');
-            if (isoPanel) isoPanel.innerHTML = '<b>Isochrone</b><br><span style="color:#888;">Double-click map to compute</span>';
+            var isoPB = panelBody('iso-panel');
+            if (isoPB) isoPB.innerHTML = '<span style="color:#888;">Double-click map to compute</span>';
         }}
 
         function fetchIsochrone(lat, lng) {{
@@ -1819,8 +1948,8 @@ def index():
             }}).addTo(map);
             isoMarker.bindPopup('<b>Isochrone Origin</b><br>Computing travel times...').openPopup();
 
-            var isoPanel = document.querySelector('.iso-panel');
-            if (isoPanel) isoPanel.innerHTML = '<b>Isochrone</b><br><span style="color:#888;">Computing...</span>';
+            var isoPB = panelBody('iso-panel');
+            if (isoPB) isoPB.innerHTML = '<span style="color:#888;">Computing...</span>';
 
             fetch('/api/isochrone?lat=' + lat + '&lon=' + lng)
                 .then(function(r) {{ return r.json(); }})
@@ -1860,15 +1989,15 @@ def index():
                         '<span style="color:#888;">Double-click elsewhere to move.<br>Click blank space to clear.</span>'
                     );
 
-                    if (isoPanel) {{
-                        var html = '<b>Travel Time</b>';
+                    if (isoPB) {{
+                        var html = '';
                         [5,10,20,30,45,60,90].forEach(function(t) {{
                             html += '<div style="display:flex;align-items:center;gap:4px;padding:1px 0;">' +
                                 '<span style="display:inline-block;width:14px;height:14px;background:' +
                                 isoColors[t] + ';border-radius:2px;opacity:0.7;"></span>' +
                                 '<span>' + t + ' min</span></div>';
                         }});
-                        isoPanel.innerHTML = html;
+                        isoPB.innerHTML = html;
                     }}
                 }})
                 .catch(function(err) {{
@@ -1908,39 +2037,28 @@ def index():
             }}
         }});
 
-        // --- Isochrone Legend Panel ---
-        var isoControl = L.control({{ position: 'bottomleft' }});
-        isoControl.onAdd = function() {{
-            var div = L.DomUtil.create('div', 'iso-panel');
-            div.style.cssText = 'background:#fff; padding:8px 10px; border-radius:8px; ' +
-                'box-shadow:0 2px 8px rgba(0,0,0,0.2); font-family:sans-serif; font-size:12px; ' +
-                'cursor:default; min-width:100px;';
-            div.innerHTML = '<b>Isochrone</b><br><span style="color:#888;">Double-click map to compute</span>';
-            L.DomEvent.disableClickPropagation(div);
-            return div;
-        }};
-        isoControl.addTo(map);
+        // --- Create all panels using shared system ---
+        makePanel('iso-panel', 'Isochrone', 'bottomleft', {{ maxHeight: 250, minWidth: 140, collapsed: true }});
+        makePanel('density-panel', 'Density Ranking', 'topright', {{ maxHeight: 400, minWidth: 220, collapsed: true }});
+        makePanel('conn-panel', 'Neighborhood Connectivity', 'topleft', {{ maxHeight: 450, minWidth: 240 }});
+        makePanel('eff-panel', 'Spatial Self-Sorting & Transit', 'bottomright', {{ maxHeight: 450, minWidth: 280, collapsed: true }});
+        makePanel('inv-panel', 'Transit ROI & Budget', 'bottomleft', {{ maxHeight: 450, minWidth: 280 }});
 
-        // --- Density Ranking Panel ---
-        var densityControl = L.control({{ position: 'topright' }});
-        densityControl.onAdd = function() {{
-            var div = L.DomUtil.create('div', 'density-panel');
-            div.style.cssText = 'background:#fff; padding:10px 12px; border-radius:8px; ' +
-                'box-shadow:0 2px 8px rgba(0,0,0,0.2); max-height:400px; overflow-y:auto; ' +
-                'font-family:sans-serif; font-size:12px; min-width:220px; cursor:default;';
-            div.innerHTML = '<b style="font-size:13px;">Density Ranking</b><br><span style="color:#888;">Loading...</span>';
-            L.DomEvent.disableClickPropagation(div);
-            L.DomEvent.disableScrollPropagation(div);
-            return div;
-        }};
-        densityControl.addTo(map);
+        // Helper to get the panel body for content updates
+        function panelBody(cls) {{
+            var el = document.querySelector('.' + cls);
+            return el ? el.querySelector('.panel-body') : null;
+        }}
+
+        // Init isochrone panel body
+        var isoPB = panelBody('iso-panel');
+        if (isoPB) isoPB.innerHTML = '<span style="color:#888;">Double-click map to compute</span>';
 
         function refreshDensity() {{
             fetch('/api/density').then(function(r) {{ return r.json(); }}).then(function(rows) {{
-                var el = document.querySelector('.density-panel');
+                var el = panelBody('density-panel');
                 if (!el) return;
-                var html = '<b style="font-size:13px;">Density Ranking</b>' +
-                    '<div style="color:#888; font-size:10px; margin-bottom:6px;">vehicles / mile</div>';
+                var html = '<div style="color:#888; font-size:10px; margin-bottom:6px;">vehicles / mile</div>';
                 rows.forEach(function(r) {{
                     var color = r.type === 'rail' ? '#27ae60' : '#2980b9';
                     var typeLabel = r.type === 'rail' ? '[Rail]' : '';
@@ -1959,52 +2077,7 @@ def index():
         refreshDensity();
         setInterval(refreshDensity, 30000);
 
-        // --- Neighborhood Connectivity Panel ---
-        var connControl = L.control({{ position: 'topleft' }});
-        connControl.onAdd = function() {{
-            var div = L.DomUtil.create('div', 'conn-panel');
-            div.style.cssText = 'background:#fff; padding:10px 12px; border-radius:8px; ' +
-                'box-shadow:0 2px 8px rgba(0,0,0,0.2); max-height:450px; overflow-y:auto; ' +
-                'font-family:sans-serif; font-size:12px; min-width:240px; cursor:default;';
-            div.innerHTML = '<b style="font-size:13px;">Neighborhood Connectivity</b><br>' +
-                '<span style="color:#888;">Loading rankings...</span>';
-            L.DomEvent.disableClickPropagation(div);
-            L.DomEvent.disableScrollPropagation(div);
-            return div;
-        }};
-        connControl.addTo(map);
-
         var connMarkers = L.layerGroup().addTo(map);
-
-        // --- Service Gap / Spatial Self-Sorting Panel ---
-        var effControl = L.control({{ position: 'bottomright' }});
-        effControl.onAdd = function() {{
-            var div = L.DomUtil.create('div', 'eff-panel');
-            div.style.cssText = 'background:#fff; padding:10px 12px; border-radius:8px; ' +
-                'box-shadow:0 2px 8px rgba(0,0,0,0.2); max-height:450px; overflow-y:auto; ' +
-                'font-family:sans-serif; font-size:12px; min-width:280px; cursor:default;';
-            div.innerHTML = '<b style="font-size:13px;">Spatial Self-Sorting & Transit</b><br>' +
-                '<span style="color:#888;">Loading...</span>';
-            L.DomEvent.disableClickPropagation(div);
-            L.DomEvent.disableScrollPropagation(div);
-            return div;
-        }};
-        effControl.addTo(map);
-
-        // --- Investment Priority Panel ---
-        var invControl = L.control({{ position: 'bottomleft' }});
-        invControl.onAdd = function() {{
-            var div = L.DomUtil.create('div', 'inv-panel');
-            div.style.cssText = 'background:#fff; padding:10px 12px; border-radius:8px; ' +
-                'box-shadow:0 2px 8px rgba(0,0,0,0.2); max-height:450px; overflow-y:auto; ' +
-                'font-family:sans-serif; font-size:12px; min-width:280px; cursor:default;';
-            div.innerHTML = '<b style="font-size:13px;">Transit ROI</b><br>' +
-                '<span style="color:#888;">Loading...</span>';
-            L.DomEvent.disableClickPropagation(div);
-            L.DomEvent.disableScrollPropagation(div);
-            return div;
-        }};
-        invControl.addTo(map);
 
         var budgetMarkers = L.layerGroup().addTo(map);
         var _budgetMode = false;
@@ -2020,7 +2093,7 @@ def index():
         }}
 
         function fetchBudgetAllocation(budgetStr) {{
-            var invEl = document.querySelector('.inv-panel');
+            var invEl = panelBody('inv-panel');
             if (invEl) {{
                 invEl.querySelector('.budget-results').innerHTML =
                     '<div style="color:#888; padding:10px 0;">Computing allocation...</div>';
@@ -2044,7 +2117,7 @@ def index():
         }}
 
         function renderBudgetResults(data) {{
-            var invEl = document.querySelector('.inv-panel');
+            var invEl = panelBody('inv-panel');
             if (!invEl) return;
             var resultsDiv = invEl.querySelector('.budget-results');
             if (!resultsDiv) return;
@@ -2191,14 +2264,13 @@ def index():
             fetch('/api/neighborhood-connectivity')
                 .then(function(r) {{ return r.json(); }})
                 .then(function(data) {{
-                    var el = document.querySelector('.conn-panel');
+                    var el = panelBody('conn-panel');
                     if (!el) return;
                     var neighborhoods = data.neighborhoods;
                     var minAvg = neighborhoods[0].avg_travel_min;
                     var maxAvg = neighborhoods[neighborhoods.length - 1].avg_travel_min;
 
-                    var html = '<b style="font-size:13px;">Neighborhood Connectivity</b>' +
-                        '<div style="color:#888; font-size:10px; margin-bottom:6px;">' +
+                    var html = '<div style="color:#888; font-size:10px; margin-bottom:6px;">' +
                         'avg transit time (min) at ' + data.departure_time + '</div>';
                     neighborhoods.forEach(function(n) {{
                         var color = connColor(n.avg_travel_min, minAvg, maxAvg);
@@ -2286,7 +2358,7 @@ def index():
                     }});
 
                     // Update transit effectiveness panel
-                    var effEl = document.querySelector('.eff-panel');
+                    var effEl = panelBody('eff-panel');
                     if (effEl) {{
                         var effSorted = neighborhoods.slice().sort(function(a, b) {{
                             return a.transit_residual - b.transit_residual;
@@ -2307,8 +2379,7 @@ def index():
                         var avgNonInc = ss.avg_income_unconstrained ? '$' + Math.round(ss.avg_income_unconstrained / 1000) + 'K' : '?';
                         var premium = ss.income_premium_pct || 0;
 
-                        var ehtml = '<b style="font-size:13px;">Spatial Self-Sorting & Transit</b>' +
-                            '<div style="color:#888; font-size:10px; margin-bottom:4px;">' +
+                        var ehtml = '<div style="color:#888; font-size:10px; margin-bottom:4px;">' +
                             'controls: distance + pop density + geography<br>' +
                             'model R&sup2; = ' + rSq + ' | residual r vs income: ' + corrR + '</div>' +
                             '<div style="padding:5px 6px; margin-bottom:6px; border-radius:4px; background:#fdf6ec; font-size:11px; border-left:3px solid #e67e22;">' +
@@ -2367,7 +2438,7 @@ def index():
                     }}
 
                     // Update investment priority panel
-                    var invEl = document.querySelector('.inv-panel');
+                    var invEl = panelBody('inv-panel');
                     if (invEl && !_budgetMode) {{
                         var invSorted = neighborhoods.slice().sort(function(a, b) {{
                             return a.investment_rank - b.investment_rank;
@@ -2375,8 +2446,7 @@ def index():
                         var topScore = invSorted[0].investment_score;
                         var botScore = invSorted[invSorted.length - 1].investment_score;
 
-                        var ihtml = '<b style="font-size:13px;">Transit ROI & Budget Optimizer</b>' +
-                            '<div style="display:flex; gap:4px; margin:6px 0 8px 0; align-items:center;">' +
+                        var ihtml = '<div style="display:flex; gap:4px; margin:0 0 8px 0; align-items:center;">' +
                             '<input type="text" class="budget-input" placeholder="$10M" ' +
                             'style="flex:1; padding:4px 8px; border:1px solid #ccc; border-radius:4px; ' +
                             'font-size:12px; font-family:sans-serif;" value="">' +
@@ -2454,9 +2524,8 @@ def index():
                 }})
                 .catch(function(err) {{
                     console.error('Connectivity error:', err);
-                    var el = document.querySelector('.conn-panel');
-                    if (el) el.innerHTML = '<b style="font-size:13px;">Neighborhood Connectivity</b><br>' +
-                        '<span style="color:#c00;">Error loading data</span>';
+                    var el = panelBody('conn-panel');
+                    if (el) el.innerHTML = '<span style="color:#c00;">Error loading data</span>';
                 }});
         }}
 
