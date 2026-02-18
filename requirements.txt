@@ -1,0 +1,7 @@
+Flask>=2.0
+folium>=0.14
+matplotlib>=3.5
+numpy>=1.21
+scipy>=1.7
+requests>=2.27
+gunicorn>=21.2

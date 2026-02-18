@@ -1,0 +1,7 @@
+*.zip
+*.pyc
+__pycache__/
+.env
+.DS_Store
+venv/
+.claude/
