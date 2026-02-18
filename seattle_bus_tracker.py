@@ -1682,8 +1682,57 @@ def index():
                 body.innerHTML = '<span style="color:#888;">Loading...</span>';
                 wrap.appendChild(body);
 
+                // Resize handle at bottom
+                var resizeBar = document.createElement('div');
+                resizeBar.className = 'panel-resize';
+                resizeBar.style.cssText = 'height:6px; cursor:ns-resize; background:linear-gradient(transparent, #e0e0e0); ' +
+                    'border-radius:0 0 8px 8px; flex-shrink:0; display:flex; align-items:center; justify-content:center;';
+                resizeBar.innerHTML = '<span style="display:inline-block; width:30px; height:3px; ' +
+                    'background:#bbb; border-radius:2px;"></span>';
+                wrap.appendChild(resizeBar);
+
+                // Resize drag logic
+                var resizing = false, resizeStartY = 0, resizeStartH = 0;
+                function startResize(cy) {{
+                    resizing = true;
+                    resizeStartY = cy;
+                    resizeStartH = body.offsetHeight;
+                    resizeBar.style.cursor = 'ns-resize';
+                    document.body.style.cursor = 'ns-resize';
+                    document.body.style.userSelect = 'none';
+                }}
+                function moveResize(cy) {{
+                    if (!resizing) return;
+                    var delta = cy - resizeStartY;
+                    var newH = Math.max(60, resizeStartH + delta);
+                    body.style.maxHeight = newH + 'px';
+                    wrap.style.maxHeight = 'none';
+                }}
+                function endResize() {{
+                    if (!resizing) return;
+                    resizing = false;
+                    document.body.style.cursor = '';
+                    document.body.style.userSelect = '';
+                }}
+                resizeBar.addEventListener('mousedown', function(e) {{
+                    e.preventDefault();
+                    e.stopPropagation();
+                    startResize(e.clientY);
+                }});
+                document.addEventListener('mousemove', function(e) {{ if (resizing) moveResize(e.clientY); }});
+                document.addEventListener('mouseup', endResize);
+                resizeBar.addEventListener('touchstart', function(e) {{
+                    e.stopPropagation();
+                    startResize(e.touches[0].clientY);
+                }}, {{ passive: true }});
+                document.addEventListener('touchmove', function(e) {{
+                    if (resizing) moveResize(e.touches[0].clientY);
+                }}, {{ passive: true }});
+                document.addEventListener('touchend', endResize);
+
                 if (startCollapsed) {{
                     body.style.display = 'none';
+                    resizeBar.style.display = 'none';
                     hdr.querySelector('.panel-toggle').innerHTML = '&#x25B6;';
                     wrap.style.maxHeight = 'none';
                 }}
@@ -1693,6 +1742,7 @@ def index():
                     e.stopPropagation();
                     var hidden = body.style.display === 'none';
                     body.style.display = hidden ? '' : 'none';
+                    resizeBar.style.display = hidden ? '' : 'none';
                     this.innerHTML = hidden ? '&#x25BC;' : '&#x25B6;';
                     if (!hidden) {{
                         wrap.style.maxHeight = 'none';
