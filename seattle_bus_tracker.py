@@ -81,7 +81,7 @@ TRANSFER_WALK_MILES = 0.25
 MAX_TRAVEL_SEC = 90 * 60
 RAPTOR_ROUNDS = 3
 ISO_TIME_THRESHOLDS = [5, 10, 20, 30, 45, 60, 90]
-ISO_COLORS = ["#1a9850", "#66bd63", "#a6d96a", "#fee08b", "#fdae61", "#f46d43", "#d73027"]
+ISO_COLORS = ["#e31a1c", "#e8451c", "#ed6e1c", "#f2981c", "#c76dba", "#9b3fb5", "#6a0dad"]
 
 # Median household income by neighborhood (ACS 2019-2023 estimates)
 NEIGHBORHOOD_INCOME = {
@@ -1920,8 +1920,8 @@ def index():
         var isoLoading = false;
 
         var isoColors = {{
-            5: '#1a9850', 10: '#66bd63', 20: '#a6d96a', 30: '#fee08b',
-            45: '#fdae61', 60: '#f46d43', 90: '#d73027'
+            5: '#e31a1c', 10: '#e8451c', 20: '#ed6e1c', 30: '#f2981c',
+            45: '#c76dba', 60: '#9b3fb5', 90: '#6a0dad'
         }};
 
         function clearIsochrone() {{
